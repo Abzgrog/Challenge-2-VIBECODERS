@@ -3,7 +3,16 @@
     "minimum_reliability": 0.55,
     "minimum_coverage": 0.7,
     "minimum_evidence_score": 3,
-    "minimum_margin": 1
+    "minimum_margin": 1,
+    "lot_crossover": {
+      "history_hours": 48,
+      "window_min": 180,
+      "max_switch_gap_min": 90,
+      "min_samples": 1,
+      "scrap_high": 5,
+      "scrap_normal": 2,
+      "weight": 8
+    }
   },
   "templates": [
     {
@@ -194,6 +203,7 @@
           "description": "A different line shows elevated scrap on the same lot and product.",
           "select": {
             "kind": "quality",
+            "verify_lot_assignment": true,
             "where": [
               [
                 "line",
@@ -223,6 +233,44 @@
           "covers": [
             "high_scrap"
           ]
+        },
+        {
+          "id": "affected_lot_scrap",
+          "model": "environment_materials",
+          "weight": 0.8,
+          "description": "Measured scrap was elevated on the affected line while this lot was in use.",
+          "select": {
+            "kind": "quality",
+            "relative_to": "anchor",
+            "from_min": 0,
+            "to_min": 1440,
+            "during_anchor": true,
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "product",
+                "eq",
+                "$incident.product"
+              ],
+              [
+                "lot",
+                "eq",
+                "$lot"
+              ],
+              [
+                "value",
+                "gte",
+                5
+              ]
+            ]
+          },
+          "covers": [
+            "high_scrap"
+          ]
         }
       ],
       "next_check": "Measure moisture for lot {lot}, then compare the same setup using a previously accepted lot.",
@@ -237,9 +285,7 @@
           "weight": 2.5,
           "description": "The lot assignment precedes a machine change, with a different-lot production control.",
           "covers": [
-            "high_scrap",
-            "long_cycle",
-            "low_throughput"
+            "long_cycle"
           ]
         },
         {
@@ -252,9 +298,36 @@
           "weight": 3,
           "description": "The same lot is linked to the affected line and elevated scrap elsewhere, alongside a change in machine behavior.",
           "covers": [
-            "high_scrap",
-            "long_cycle",
-            "low_throughput"
+            "long_cycle"
+          ]
+        }
+      ],
+      "crossover_role": "material",
+      "tests": [
+        {
+          "id": "material_moisture_prediction",
+          "description": "The moisture mechanism predicts an above-limit result on a sample from the suspect lot.",
+          "select": {
+            "kind": "lab_test",
+            "where": [
+              [
+                "lot",
+                "eq",
+                "$lot"
+              ],
+              [
+                "metric",
+                "eq",
+                "moisture"
+              ]
+            ],
+            "from_min": -2880,
+            "to_min": 0
+          },
+          "assert": [
+            "above_limit",
+            "eq",
+            true
           ]
         }
       ]
@@ -340,8 +413,6 @@
           "weight": 2,
           "description": "The same resource links simultaneous symptoms on independent lines.",
           "covers": [
-            "high_scrap",
-            "low_throughput",
             "unplanned_stop"
           ]
         }
@@ -471,7 +542,37 @@
           }
         }
       ],
-      "next_check": "Compare the settings recorded after restarting {asset} with the approved setup and check the first output."
+      "next_check": "Compare the settings recorded after restarting {asset} with the approved setup and check the first output.",
+      "tests": [
+        {
+          "id": "restart_checklist_prediction",
+          "description": "A setup omission should appear on the post-restart checklist.",
+          "select": {
+            "kind": "setup_check",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "asset",
+                "eq",
+                "$asset"
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 45,
+            "relative_to": "anchor"
+          },
+          "assert": [
+            "complete",
+            "eq",
+            false
+          ],
+          "decisive": true
+        }
+      ]
     },
     {
       "id": "maintenance_change",
@@ -550,7 +651,36 @@
           ]
         }
       ],
-      "next_check": "Review the last work order and acceptance check for {asset}."
+      "next_check": "Review the last work order and acceptance check for {asset}.",
+      "tests": [
+        {
+          "id": "acceptance_prediction",
+          "description": "A maintenance-induced process issue should leave evidence in the post-maintenance acceptance check.",
+          "select": {
+            "kind": "acceptance_check",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "asset",
+                "eq",
+                "$asset"
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 240,
+            "relative_to": "anchor"
+          },
+          "assert": [
+            "complete",
+            "eq",
+            false
+          ]
+        }
+      ]
     },
     {
       "id": "parameter_change",
@@ -628,7 +758,36 @@
           ]
         }
       ],
-      "next_check": "Compare actual {metric} after the change with the approved recipe for this product."
+      "next_check": "Compare actual {metric} after the change with the approved recipe for this product.",
+      "tests": [
+        {
+          "id": "deviation_prediction",
+          "description": "The changed process value should move outside its expected limits.",
+          "select": {
+            "kind": "process_check",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "metric",
+                "eq",
+                "$metric"
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 120,
+            "relative_to": "anchor"
+          },
+          "assert": [
+            "above_limit",
+            "eq",
+            true
+          ]
+        }
+      ]
     },
     {
       "id": "storage_exposure",
@@ -795,6 +954,35 @@
             "zone": "zone"
           }
         }
+      ],
+      "tests": [
+        {
+          "id": "storage_moisture_prediction",
+          "description": "Warehouse exposure should be corroborated by excessive moisture in the sampled lot.",
+          "select": {
+            "kind": "lab_test",
+            "where": [
+              [
+                "lot",
+                "eq",
+                "$lot"
+              ],
+              [
+                "metric",
+                "eq",
+                "moisture"
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 2880,
+            "relative_to": "storage"
+          },
+          "assert": [
+            "above_limit",
+            "eq",
+            true
+          ]
+        }
       ]
     },
     {
@@ -928,7 +1116,45 @@
           ]
         }
       ],
-      "next_check": "Compare motor load at the same runtime across shifts and check whether a normal planned cooldown resets the pattern."
+      "next_check": "Compare motor load at the same runtime across shifts and check whether a normal planned cooldown resets the pattern.",
+      "tests": [
+        {
+          "id": "overlimit_prediction",
+          "description": "Accumulated load should leave evidence of over-limit motor load on the affected line.",
+          "select": {
+            "kind": "process_check",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "metric",
+                "eq",
+                "motor_load"
+              ]
+            ],
+            "from_min": -30,
+            "to_min": -1
+          },
+          "assert": [
+            "above_limit",
+            "eq",
+            true
+          ]
+        }
+      ]
+    },
+    {
+      "id": "line_specific",
+      "label": "A line-specific process or equipment issue",
+      "symptoms": [
+        "high_scrap"
+      ],
+      "crossover_role": "line",
+      "rules": [],
+      "next_check": "Inspect line-specific tooling and settings while holding product and material lot constant."
     }
   ],
   "forecasts": [

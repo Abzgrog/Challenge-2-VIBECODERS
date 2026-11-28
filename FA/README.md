@@ -26,6 +26,16 @@ The diagnosis demo starts with a training-related hypothesis. A shift record rul
 
 The forecast demo gives 6 failures in 10 comparable rising-trend episodes and 7 in 20 episodes overall. Set the live `vibration` and `current` readings to constant values within each sensor metric to switch to the stable comparison group. Delete a live sensor series to see the missing-data state.
 
+### Test competing explanations
+
+```sh
+python -m dr_house diagnose --incident demo/crossover-incident.json --csv demo/crossover-follows-lot.csv --top 1
+python -m dr_house diagnose --incident demo/crossover-incident.json --csv demo/crossover-stays-on-line.csv --top 1
+python -m dr_house diagnose --incident demo/crossover-incident.json --csv demo/crossover-incomplete.csv --top 1
+```
+
+The first input supports a material-lot explanation. The second supports a line-specific explanation and contradicts the starting lot hypothesis. The third leaves the verdict provisional because the receiving line lacks a matching lot-assignment record. With `--top 1`, the API still returns the lower-ranked alternatives and their hypothesis tests in `alternative_assessments`.
+
 ## Input contract
 
 Each CSV contains `id,at,kind,source`. IDs are unique across files. Use ISO 8601 timestamps with an offset or `Z`. The optional `reliability` column is a value from 0 to 1 and defaults to 1. Blank fields are missing values. Additional fields depend on the event kind and the catalog. See the `demo` files for examples.
@@ -49,7 +59,8 @@ An incident supplies `at`, `line`, and symptoms as a list or a mapping to relati
 - A template can define an `anchor` event selector, `bind` fields to its variables, and `joins` that bind data from related events. A single template can instantiate multiple candidates. A template without an anchor is evaluated once per incident.
 - Selectors match an event kind, explicit `where` comparisons, and a time window relative to the incident, anchor, or named join. `$incident.line`, `$lot`, and `$storage.id` illustrate incident, bound, and joined references. `context` supports incident context comparisons such as weekday. `during_anchor` restricts evidence to the interval before the next matching anchor. `before_anchor` requires evidence to precede the anchor.
 - Required conditions distinguish met, refuted, and unknown. The three parallel models produce signed, source-weighted contributions. `group` lets rules represent alternative evidence for the same fact. The engine counts a reused event once per direction and can award a separate cross-domain interaction for linked evidence from distinct models and sources.
-- Historical frequency gives a capped prior bonus. Independent evidence, symptom coverage, required data and separation between leading candidates control the provisional verdict. `rating_share` is a normalized ranking score. `key_evidence` reruns the diagnosis after omitting each supporting record, and `next_check` shows the configured practical checks for the leading alternatives.
+- Template `tests` describe predictions with `select` and `assert`. They report supporting, opposing or insufficient observations with event IDs. The lot and line templates also use the paired lot-exchange test. Known recipe or operating-mode differences or a concurrent process change can leave that test inconclusive.
+- Historical frequency gives a capped prior bonus. Observed evidence, symptom coverage, required data, prediction tests and separation between leading candidates control the provisional verdict. `rating_share` is a normalized ranking score. `key_evidence` reruns the diagnosis after omitting eligible supporting records, up to `max_key_evidence_checks` (40 by default). `next_check` shows the configured practical checks for the leading alternatives.
 - Forecast profiles define a target failure, sensor slope thresholds, lookback, alert threshold and horizon. The forecast uses completed, non-overlapping historical episodes for the same asset and mode with the same rising-sensor pattern. Episode markers define the time at which each historical prediction would have been made. `observed_until` defines label coverage, including episodes with no failure. Rates and Wilson intervals describe the matching historical sample.
 
 ## API
