@@ -1,0 +1,10 @@
+{
+  "at": "2026-11-23T10:00:00.000Z",
+  "line": "L3",
+  "product": "P17",
+  "starting_hypothesis": "trainee",
+  "symptoms": {
+    "high_scrap": 2,
+    "long_cycle": 1
+  }
+}
