@@ -1,0 +1,9 @@
+{
+  "line": "L3",
+  "product": "P17",
+  "at": "2026-11-23T12:00:00Z",
+  "symptoms": {
+    "high_scrap": 2
+  },
+  "starting_hypothesis": "lot_change:B17"
+}

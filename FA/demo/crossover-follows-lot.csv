@@ -1,0 +1,9 @@
+id,at,kind,line,source,product,lot,value
+feed-b17-a,2026-11-23T08:30:00Z,material_use,L3,mes,P17,B17,
+feed-old-b,2026-11-23T08:35:00Z,material_use,L2,mes,P17,OLD,
+bad-a,2026-11-23T09:50:00Z,quality,L3,quality_system,P17,B17,9
+good-b,2026-11-23T09:51:00Z,quality,L2,quality_system,P17,OLD,1.8
+feed-old-a,2026-11-23T10:45:00Z,material_use,L3,mes,P17,OLD,
+feed-b17-b,2026-11-23T10:48:00Z,material_use,L2,mes,P17,B17,
+after-a,2026-11-23T11:20:00Z,quality,L3,quality_system,P17,OLD,1.4
+after-b,2026-11-23T11:24:00Z,quality,L2,quality_system,P17,B17,8.6

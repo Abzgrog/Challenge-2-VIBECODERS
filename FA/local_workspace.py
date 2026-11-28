@@ -10,7 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
-from dr_house.__main__ import DEFAULT_CATALOG, analyze, validate_catalog
+from dr_house.api import analyze
+from dr_house.catalog import DEFAULT_CATALOG, validate_catalog
 from dr_house.data import parse_events, read_config, read_csv_files
 
 ROOT = Path(__file__).resolve().parent
