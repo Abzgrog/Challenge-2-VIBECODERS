@@ -1,34 +1,49 @@
-"""Serve the redesigned workspace and the existing analysis engine locally."""
+"""Serve the Dr. House browser workspace and its analysis API on localhost.
+
+Static files come from ``workspace_ui/``; the JSON endpoints are
+``GET /api/demo`` and ``POST /api/import``, ``/api/diagnose``, ``/api/forecast``.
+Only requests whose Host is ``127.0.0.1:<port>`` or ``localhost:<port>`` are
+answered (a guard against DNS rebinding); everything else gets 403.
+"""
+
+from __future__ import annotations
 
 import argparse
-import io
-import json
 import threading
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
 
-from dr_house.__main__ import DEFAULT_CATALOG, analyze, validate_catalog
+from dr_house.__main__ import (DEFAULT_CATALOG, HTTPError, JSONRequestHandler, analyze, run_server,
+                               validate_catalog)
 from dr_house.data import parse_events, read_config, read_csv_files
 
 ROOT = Path(__file__).resolve().parent
 DEMO = ROOT / "demo"
+UI = ROOT / "workspace_ui"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
 }
+DEMO_CSV = ("operations.csv", "materials.csv", "drive-history.csv")
+MAX_FILES = 40
 
 
-def import_csv(payload):
+def import_csv(payload: dict) -> dict:
+    """Parse uploaded CSV texts ``{"files": [{"name", "text"}, ...]}`` into ``{"events": [...]}``.
+
+    Errors are prefixed with the offending file name so the UI can show them.
+    """
     files = payload["files"]
-    if not isinstance(files, list) or not 1 <= len(files) <= 40:
-        raise ValueError("Choose between 1 and 40 CSV files.")
+    if not isinstance(files, list) or not 1 <= len(files) <= MAX_FILES:
+        raise ValueError(f"Choose between 1 and {MAX_FILES} CSV files.")
     with TemporaryDirectory(prefix="drhouse-csv-") as folder:
         rows = []
         for index, item in enumerate(files, 1):
+            if not isinstance(item, dict):
+                raise ValueError(f"File {index}: expected an object with name and text.")
             name = str(item.get("name") or "CSV file")
             content = item.get("text")
             if not isinstance(content, str):
@@ -38,98 +53,72 @@ def import_csv(payload):
             try:
                 rows.extend(read_csv_files([path]))
             except ValueError as error:
-                raise ValueError(f"{name}: {str(error).partition(': ')[2]}") from error
+                raise ValueError(f"{name}: {str(error).partition(': ')[2] or error}") from error
         parse_events(rows)
         return {"events": rows}
 
 
-def serve():
-    catalog = validate_catalog(read_config(DEFAULT_CATALOG))
+def make_handler(catalog: dict | None = None) -> type[JSONRequestHandler]:
+    """Build the request handler class bound to a validated catalog."""
+    catalog = catalog or validate_catalog(read_config(DEFAULT_CATALOG))
 
-    class Handler(BaseHTTPRequestHandler):
-        def response(self, status, content, body):
-            self.send_response(status)
-            self.send_header("Content-Type", content)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            self.wfile.write(body)
+    class Handler(JSONRequestHandler):
+        max_body = 32 * 1024 * 1024
+        too_large_message = "Choose a data set smaller than 32 MB."
+        require_json_type = True
 
-        def json(self, status, value):
-            body = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            self.response(status, "application/json; charset=utf-8", body)
-
-        def local_request(self):
-            hosts = {f"{name}:{self.server.server_port}" for name in ("127.0.0.1", "localhost")}
+        def allow_request(self) -> bool:
+            port = self.server.server_port
             host = self.headers.get("Host")
             origin = self.headers.get("Origin")
-            if host in hosts and origin in (None, f"http://{host}"):
+            if host in {f"127.0.0.1:{port}", f"localhost:{port}"} and origin in (None, f"http://{host}"):
                 return True
-            self.json(403, {"error": "Open the workspace from its local launcher."})
+            self.send_error_json(403, "Open the workspace from its local launcher.")
             return False
 
-        def do_GET(self):
-            if not self.local_request():
-                return
-            path = urlsplit(self.path).path
+        def handle_get(self, path: str) -> None:
             if path in ASSETS:
                 filename, mime = ASSETS[path]
-                self.response(200, mime, (ROOT / "workspace_ui" / filename).read_bytes())
+                self.send_body(200, mime, (UI / filename).read_bytes())
             elif path == "/api/demo":
-                self.json(200, {
-                    "events": read_csv_files([DEMO / name for name in
-                                              ("operations.csv", "materials.csv", "drive-history.csv")]),
+                self.send_json(200, {
+                    "events": read_csv_files([DEMO / name for name in DEMO_CSV]),
                     "incident": read_config(DEMO / "incident.json"),
                     "forecast": read_config(DEMO / "forecast.json"),
                     "templates": [item["id"] for item in catalog["templates"]],
                 })
             else:
-                self.json(404, {"error": "Page not found."})
+                raise HTTPError(404, "Page not found.")
 
-        def do_POST(self):
-            if not self.local_request():
-                return
-            action = urlsplit(self.path).path
-            if action not in {"/api/import", "/api/diagnose", "/api/forecast"}:
-                self.json(404, {"error": "Action not found."})
-                return
-            try:
-                size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 32 * 1024 * 1024:
-                    self.json(413, {"error": "Choose a data set smaller than 32 MB."})
-                    return
-                if self.headers.get_content_type() != "application/json":
-                    self.json(415, {"error": "Expected JSON input."})
-                    return
-                payload = json.load(io.BytesIO(self.rfile.read(size)))
-                if not isinstance(payload, dict):
-                    raise ValueError("Expected a JSON object.")
-                result = import_csv(payload) if action == "/api/import" else analyze(action.rsplit("/", 1)[1], payload, catalog)
-                self.json(200, result)
-            except (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError) as error:
-                self.json(400, {"error": str(error)})
-
-        def log_message(self, *_):
-            pass
+        def handle_post(self, path: str) -> None:
+            if path not in {"/api/import", "/api/diagnose", "/api/forecast"}:
+                raise HTTPError(404, "Action not found.")
+            payload = self.read_json()
+            if path == "/api/import":
+                result = import_csv(payload)
+            else:
+                result = analyze(path.rsplit("/", 1)[1], payload, catalog)
+            self.send_json(200, result)
 
     return Handler
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--no-browser", action="store_true")
-    parser.add_argument("--port", type=int, default=0)
+def make_server(port: int = 0, catalog: dict | None = None) -> ThreadingHTTPServer:
+    """Create (but do not start) the workspace server on 127.0.0.1."""
+    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(catalog))
+
+
+def main() -> None:
+    """Start the workspace, optionally open a browser tab, and serve until Ctrl+C."""
+    parser = argparse.ArgumentParser(description="Serve the Dr. House workspace on localhost.")
+    parser.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
+    parser.add_argument("--port", type=int, default=0, help="port to listen on (default: any free port)")
     args = parser.parse_args()
-    with ThreadingHTTPServer(("127.0.0.1", args.port), serve()) as server:
-        url = f"http://127.0.0.1:{server.server_port}"
-        print(f"Dr. House: {url}  (Ctrl+C to stop)", flush=True)
-        if not args.no_browser:
-            threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    server = make_server(args.port)
+    url = f"http://127.0.0.1:{server.server_port}"
+    if not args.no_browser:
+        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+    run_server(server, f"Dr. House: {url}  (Ctrl+C to stop)")
 
 
 if __name__ == "__main__":
