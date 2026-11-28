@@ -1,0 +1,14 @@
+Dr. House | Manufacturing diagnostics
+Windows 10/11, x64
+
+Extract the entire bundle and open DrHouse.exe. Keep DrHouse.exe.config beside it for high-DPI support. The Python analysis engine and its runtime are included. The executable uses the Windows .NET Framework 4.8.
+
+1. Incident: review the demo inputs, interpret and confirm the starting hypothesis, then run the investigation. You can clear the hypothesis to evaluate the full catalog without a starting guess.
+2. Investigation: review ruled-out, insufficient-data, and candidate causes. Select See verdict to inspect the ranking and the supporting records.
+3. Verdict: review the leading cause, line chart, ranking share, unexplained observations, and next check. Export JSON saves the complete result.
+4. Failure forecast: select Run forecast to find the matched historical failure frequency and see current sensor trends.
+5. Data workspace: import one or more CSVs, edit cells, or remove selected rows. Rerun an analysis to apply those edits. Reload demo restores the sample workspace. Workspace edits live in memory until the app closes.
+
+The bundled data, confidence thresholds and forecast episodes are synthetic. The English UI follows the supplied Figma screenshots. Incident inputs use the backend's cutoff and symptom IDs. The comparison under the defect rate summarizes earlier records in scope. The free-text hypothesis mapping runs locally using catalog IDs and keyword matching.
+
+The runtime's license is in runtime\LICENSE.txt.
