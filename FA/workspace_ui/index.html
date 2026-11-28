@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dr. House · Manufacturing diagnostics</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#workspace">Skip to workspace</a>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="mark" aria-hidden="true">H</span><span><strong>Dr. House</strong><small>Manufacturing diagnostics</small></span></div>
+    <nav aria-label="Workspace">
+      <div class="nav-label">Investigation</div>
+      <button type="button" class="nav-item" data-page="incident" aria-current="step"><span class="step">1</span><span>Incident</span></button>
+      <button type="button" class="nav-item" data-page="investigation"><span class="step">2</span><span>Investigation</span></button>
+      <button type="button" class="nav-item" data-page="verdict"><span class="step">3</span><span>Verdict</span></button>
+      <div class="nav-rule"></div>
+      <button type="button" class="nav-item tool" data-page="forecast">Failure forecast</button>
+      <button type="button" class="nav-item tool" data-page="data">Data workspace</button>
+    </nav>
+    <div class="side-case"><small>Current case</small><strong id="side-case">No line selected</strong></div>
+  </aside>
+  <main id="workspace" tabindex="-1">
+    <header class="top"><div>Plant workspace <span aria-hidden="true">/</span> <strong id="crumb">Incident</strong></div><span class="pill neutral" id="dataset">Loading data</span></header>
+    <div id="feedback" class="feedback" role="status" hidden></div>
+    <section class="view" id="incident" aria-labelledby="incident-title">
+      <header class="page-head"><h1 id="incident-title">What went wrong?</h1><p>Set the incident scope and, if you have one, add a starting hypothesis.</p></header>
+      <div class="split incident-layout">
+        <div class="stack">
+          <form class="card" id="incident-form">
+            <h2>Incident</h2>
+            <div class="metric"><strong id="defect-rate">—</strong><div><span id="metric-label">Defect rate at cutoff</span><small id="baseline"></small></div></div>
+            <div class="fields">
+              <label>Line<input name="line" list="known-lines" required><datalist id="known-lines"></datalist></label>
+              <label>Product<input name="product"></label>
+              <label>Cutoff time<input name="at" required placeholder="2026-11-23T10:00:00Z"></label>
+            </div>
+            <details class="advanced"><summary>Symptoms and weights</summary><label>Symptom IDs and weights<input name="symptoms" required placeholder="high_scrap=2, long_cycle=1"></label></details>
+          </form>
+          <section class="card">
+            <h2>Starting hypothesis <span class="optional">Optional</span></h2>
+            <label class="sr-only" for="guess">Starting hypothesis text</label>
+            <textarea id="guess" rows="2" placeholder="For example, a new material lot was introduced."></textarea>
+            <div class="actions hypothesis-actions"><button id="interpret" type="button" class="secondary">Interpret</button><label class="sr-only" for="mapping">Catalog hypothesis</label><select id="mapping"><option value="">Choose from catalog</option></select><button id="confirm" type="button" class="secondary" disabled>Confirm</button></div>
+            <p id="map-state" class="muted" aria-live="polite"></p>
+          </section>
+        </div>
+        <section class="card source-card"><h2>Data sources</h2><p class="muted" id="source-count"></p><ul id="source-list" class="sources"></ul></section>
+      </div>
+      <div class="action-bar"><span id="incident-footer"></span><button id="run" type="submit" form="incident-form" class="primary">Run investigation <span aria-hidden="true">→</span></button></div>
+    </section>
+    <section class="view" id="investigation" aria-labelledby="investigation-title" hidden>
+      <header class="page-head"><h1 id="investigation-title">Investigation</h1><p id="investigation-caption">Compare the evidence across possible causes.</p></header>
+      <div id="investigation-body"></div>
+    </section>
+    <section class="view" id="verdict" aria-labelledby="verdict-title" hidden>
+      <header class="page-head heading-with-action"><div><h1 id="verdict-title">Verdict</h1><p>Leading explanation, key evidence and next checks.</p></div><button id="export" class="secondary" type="button" disabled>Export JSON</button></header>
+      <div id="verdict-body"></div>
+    </section>
+    <section class="view" id="forecast" aria-labelledby="forecast-title" hidden>
+      <header class="page-head heading-with-action"><div><h1 id="forecast-title">Failure forecast</h1><p>Compare current sensor trends with completed historical episodes.</p></div><button id="export-forecast" class="secondary" type="button" disabled>Export JSON</button></header>
+      <form class="card forecast-form" id="forecast-form">
+        <div class="fields"><label>Asset<input name="asset" required></label><label>Operating mode<input name="mode" required></label><label>As of<input name="at" required></label></div>
+        <button class="primary" type="submit">Run forecast</button>
+      </form>
+      <div id="forecast-body"></div>
+    </section>
+    <section class="view" id="data" aria-labelledby="data-title" hidden>
+      <header class="page-head heading-with-action"><div><h1 id="data-title">Data workspace</h1><p>Import CSV records or edit the current data before rerunning an analysis.</p></div><div class="actions"><button id="demo" type="button" class="secondary">Reload demo</button><label class="primary file-button" for="csv">Import CSV</label><input class="sr-only" type="file" id="csv" accept=".csv,text/csv" multiple></div></header>
+      <div class="card"><div class="data-toolbar">
+        <label>Filter records<input id="filter" type="search" placeholder="Event, source, line or lot"></label>
+        <button id="add" type="button" class="secondary">Add record</button>
+      </div><div id="data-rows"></div><div class="pagination"><span id="data-count"></span><div class="actions"><button id="prev" class="secondary">Previous</button><button id="next" class="secondary">Next</button></div></div></div>
+    </section>
+  </main>
+</div>
+<dialog id="event-dialog">
+  <form id="event-form">
+    <h2 id="event-title">Edit record</h2>
+    <div class="event-fields fields" id="event-fields"></div>
+    <p class="feedback error" id="event-error" role="alert" hidden></p>\n    <div class="dialog-actions"><button id="remove-event" type="button" class="secondary danger">Remove record</button><div class="actions"><button id="close-event" type="button" class="secondary">Cancel</button><button type="submit" class="primary">Save record</button></div></div>
+  </form>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,6 @@
+id,at,kind,source,reliability,line,product,asset,lot,zone,metric,value,trainees,covers_incident,complete,above_limit,confirmed,cause,mode,episode,observed_until,failure_type
+old-lot,2026-11-23T07:30:00Z,material_use,mes,,L3,P17,,OLD-44,,,,,,,,,,,,,
+lot-feed,2026-11-23T09:25:00Z,material_use,mes,,L3,P17,,B17,,,,,,,,,,,,,
+storage-1,2026-11-23T06:00:00Z,storage_assignment,warehouse,,,,,B17,WET-A,,,,,,,,,,,,
+humidity-1,2026-11-23T07:15:00Z,ambient,building,,L3,P17,,,WET-A,humidity,74,,,,,,,,,,
+

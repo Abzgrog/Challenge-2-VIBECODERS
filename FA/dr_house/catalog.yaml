@@ -1,0 +1,949 @@
+{
+  "diagnosis": {
+    "minimum_reliability": 0.55,
+    "minimum_coverage": 0.7,
+    "minimum_evidence_score": 3,
+    "minimum_margin": 1
+  },
+  "templates": [
+    {
+      "id": "lot_change",
+      "label": "Material lot {lot} is associated with the deviation",
+      "symptoms": [
+        "high_scrap",
+        "low_throughput",
+        "unplanned_stop"
+      ],
+      "anchor": {
+        "kind": "material_use",
+        "where": [
+          [
+            "line",
+            "eq",
+            "$incident.line"
+          ],
+          [
+            "product",
+            "eq",
+            "$incident.product"
+          ]
+        ],
+        "from_min": -2880,
+        "to_min": -1
+      },
+      "bind": {
+        "lot": "lot"
+      },
+      "rules": [
+        {
+          "id": "lot_assigned",
+          "model": "environment_materials",
+          "weight": 1.6,
+          "description": "A material record assigns this lot to the affected line before the incident.",
+          "select": {
+            "kind": "material_use",
+            "where": [
+              [
+                "id",
+                "eq",
+                "$anchor.id"
+              ]
+            ],
+            "from_min": -2880,
+            "to_min": -1
+          }
+        },
+        {
+          "id": "machine_response",
+          "model": "equipment",
+          "weight": 2.1,
+          "description": "Cycle time increased after this lot entered the same line.",
+          "select": {
+            "kind": "cycle_change",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "value",
+                "gte",
+                15
+              ],
+              [
+                "product",
+                "eq",
+                "$incident.product"
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 1440,
+            "relative_to": "anchor",
+            "during_anchor": true
+          },
+          "covers": [
+            "long_cycle"
+          ]
+        },
+        {
+          "id": "old_lot_controls",
+          "model": "environment_materials",
+          "weight": 1.8,
+          "description": "Another line running the same product on a different lot stayed within its scrap limit.",
+          "select": {
+            "kind": "quality",
+            "where": [
+              [
+                "line",
+                "ne",
+                "$incident.line"
+              ],
+              [
+                "lot",
+                "ne",
+                "$lot"
+              ],
+              [
+                "product",
+                "eq",
+                "$incident.product"
+              ],
+              [
+                "value",
+                "lte",
+                2
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 1440,
+            "relative_to": "anchor",
+            "during_anchor": true
+          }
+        },
+        {
+          "id": "same_lot_controls",
+          "model": "environment_materials",
+          "weight": -3,
+          "description": "A comparable production line using the same lot stayed within its scrap limit.",
+          "select": {
+            "kind": "quality",
+            "where": [
+              [
+                "line",
+                "ne",
+                "$incident.line"
+              ],
+              [
+                "lot",
+                "eq",
+                "$lot"
+              ],
+              [
+                "product",
+                "eq",
+                "$incident.product"
+              ],
+              [
+                "value",
+                "lte",
+                2
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 1440,
+            "relative_to": "anchor"
+          }
+        },
+        {
+          "id": "moisture_measurement",
+          "model": "environment_materials",
+          "weight": 2.5,
+          "description": "Laboratory test found moisture above the limit for this lot.",
+          "select": {
+            "kind": "lab_test",
+            "where": [
+              [
+                "lot",
+                "eq",
+                "$lot"
+              ],
+              [
+                "metric",
+                "eq",
+                "moisture"
+              ],
+              [
+                "above_limit",
+                "eq",
+                true
+              ]
+            ],
+            "from_min": -2880,
+            "to_min": 0
+          },
+          "covers": [
+            "high_scrap"
+          ],
+          "group": "lot_condition"
+        },
+        {
+          "id": "same_lot_other_line",
+          "model": "environment_materials",
+          "weight": 2.2,
+          "description": "A different line shows elevated scrap on the same lot and product.",
+          "select": {
+            "kind": "quality",
+            "where": [
+              [
+                "line",
+                "ne",
+                "$incident.line"
+              ],
+              [
+                "lot",
+                "eq",
+                "$lot"
+              ],
+              [
+                "product",
+                "eq",
+                "$incident.product"
+              ],
+              [
+                "value",
+                "gte",
+                5
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 1440,
+            "relative_to": "anchor"
+          },
+          "covers": [
+            "high_scrap"
+          ]
+        }
+      ],
+      "next_check": "Measure moisture for lot {lot}, then compare the same setup using a previously accepted lot.",
+      "cross_links": [
+        {
+          "id": "lot_machine_join",
+          "requires": [
+            "lot_assigned",
+            "machine_response",
+            "old_lot_controls"
+          ],
+          "weight": 2.5,
+          "description": "The lot assignment precedes a machine change, with a different-lot production control.",
+          "covers": [
+            "high_scrap",
+            "long_cycle",
+            "low_throughput"
+          ]
+        },
+        {
+          "id": "lot_follows_lines",
+          "requires": [
+            "lot_assigned",
+            "machine_response",
+            "same_lot_other_line"
+          ],
+          "weight": 3,
+          "description": "The same lot is linked to the affected line and elevated scrap elsewhere, alongside a change in machine behavior.",
+          "covers": [
+            "high_scrap",
+            "long_cycle",
+            "low_throughput"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shared_resource",
+      "label": "Fault in shared resource {asset}",
+      "symptoms": [
+        "high_scrap",
+        "low_throughput",
+        "unplanned_stop"
+      ],
+      "anchor": {
+        "kind": "resource_alarm",
+        "where": [
+          [
+            "line",
+            "eq",
+            "$incident.line"
+          ]
+        ],
+        "from_min": -90,
+        "to_min": -1
+      },
+      "bind": {
+        "asset": "asset"
+      },
+      "rules": [
+        {
+          "id": "resource_drop",
+          "model": "equipment",
+          "weight": 3,
+          "description": "A common resource serving the affected line reported a deviation before the incident.",
+          "select": {
+            "kind": "resource_alarm",
+            "where": [
+              [
+                "id",
+                "eq",
+                "$anchor.id"
+              ]
+            ],
+            "from_min": -90,
+            "to_min": -1
+          },
+          "covers": [
+            "unplanned_stop"
+          ]
+        },
+        {
+          "id": "other_line_symptom",
+          "model": "shift",
+          "weight": 1.5,
+          "description": "Another line connected to the same resource reported a disruption in the same window.",
+          "select": {
+            "kind": "production_stop",
+            "where": [
+              [
+                "line",
+                "ne",
+                "$incident.line"
+              ],
+              [
+                "asset",
+                "eq",
+                "$asset"
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 30,
+            "relative_to": "anchor"
+          }
+        }
+      ],
+      "next_check": "Compare the resource {asset} trend with lines on separate supplies and verify the exact drop time.",
+      "cross_links": [
+        {
+          "id": "shared_resource_join",
+          "requires": [
+            "resource_drop",
+            "other_line_symptom"
+          ],
+          "weight": 2,
+          "description": "The same resource links simultaneous symptoms on independent lines.",
+          "covers": [
+            "high_scrap",
+            "low_throughput",
+            "unplanned_stop"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "restart_setup",
+      "label": "Setup issue after restart of {asset}",
+      "symptoms": [
+        "high_scrap",
+        "low_throughput",
+        "unplanned_stop"
+      ],
+      "anchor": {
+        "kind": "restart",
+        "where": [
+          [
+            "line",
+            "eq",
+            "$incident.line"
+          ]
+        ],
+        "from_min": -90,
+        "to_min": -1
+      },
+      "bind": {
+        "asset": "asset"
+      },
+      "rules": [
+        {
+          "id": "restart_seen",
+          "model": "equipment",
+          "weight": 1.1,
+          "description": "The machine restarted shortly before the incident.",
+          "select": {
+            "kind": "restart",
+            "where": [
+              [
+                "id",
+                "eq",
+                "$anchor.id"
+              ]
+            ],
+            "from_min": -90,
+            "to_min": -1
+          }
+        },
+        {
+          "id": "setup_skipped",
+          "model": "shift",
+          "weight": 3.2,
+          "description": "The restart checklist records a missed critical setup check.",
+          "select": {
+            "kind": "setup_check",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "asset",
+                "eq",
+                "$asset"
+              ],
+              [
+                "complete",
+                "eq",
+                false
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 45,
+            "relative_to": "anchor"
+          },
+          "covers": [
+            "high_scrap",
+            "low_throughput"
+          ]
+        },
+        {
+          "id": "setup_complete",
+          "model": "shift",
+          "weight": -2,
+          "description": "A completed restart checklist contradicts the setup hypothesis.",
+          "select": {
+            "kind": "setup_check",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "asset",
+                "eq",
+                "$asset"
+              ],
+              [
+                "complete",
+                "eq",
+                true
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 45,
+            "relative_to": "anchor"
+          }
+        },
+        {
+          "id": "after_break",
+          "model": "shift",
+          "weight": 0.35,
+          "description": "Shift context places this restart within 30 minutes after a planned break.",
+          "select": {
+            "kind": "break_end",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ]
+            ],
+            "from_min": -30,
+            "to_min": 0,
+            "relative_to": "anchor"
+          }
+        }
+      ],
+      "next_check": "Compare the settings recorded after restarting {asset} with the approved setup and check the first output."
+    },
+    {
+      "id": "maintenance_change",
+      "label": "Recent maintenance on {asset} affected the process",
+      "symptoms": [
+        "high_scrap",
+        "low_throughput",
+        "unplanned_stop"
+      ],
+      "anchor": {
+        "kind": "maintenance",
+        "where": [
+          [
+            "line",
+            "eq",
+            "$incident.line"
+          ]
+        ],
+        "from_min": -720,
+        "to_min": -1
+      },
+      "bind": {
+        "asset": "asset"
+      },
+      "rules": [
+        {
+          "id": "maintenance_done",
+          "model": "equipment",
+          "weight": 1.4,
+          "description": "A maintenance intervention preceded the incident.",
+          "select": {
+            "kind": "maintenance",
+            "where": [
+              [
+                "id",
+                "eq",
+                "$anchor.id"
+              ]
+            ],
+            "from_min": -720,
+            "to_min": -1
+          }
+        },
+        {
+          "id": "post_maintenance",
+          "model": "equipment",
+          "weight": 3,
+          "description": "A post-maintenance acceptance check failed.",
+          "select": {
+            "kind": "acceptance_check",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "asset",
+                "eq",
+                "$asset"
+              ],
+              [
+                "complete",
+                "eq",
+                false
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 240,
+            "relative_to": "anchor"
+          },
+          "covers": [
+            "high_scrap",
+            "low_throughput",
+            "unplanned_stop"
+          ]
+        }
+      ],
+      "next_check": "Review the last work order and acceptance check for {asset}."
+    },
+    {
+      "id": "parameter_change",
+      "label": "Process parameter {metric} changed before the deviation",
+      "symptoms": [
+        "high_scrap",
+        "low_throughput",
+        "unplanned_stop"
+      ],
+      "anchor": {
+        "kind": "setting_change",
+        "where": [
+          [
+            "line",
+            "eq",
+            "$incident.line"
+          ]
+        ],
+        "from_min": -180,
+        "to_min": -1
+      },
+      "bind": {
+        "metric": "metric"
+      },
+      "rules": [
+        {
+          "id": "setting_changed",
+          "model": "equipment",
+          "weight": 2.1,
+          "description": "The settings log shows a change before the incident.",
+          "select": {
+            "kind": "setting_change",
+            "where": [
+              [
+                "id",
+                "eq",
+                "$anchor.id"
+              ]
+            ],
+            "from_min": -180,
+            "to_min": -1
+          }
+        },
+        {
+          "id": "out_of_spec",
+          "model": "equipment",
+          "weight": 2.3,
+          "description": "The tracked process value went out of specification after the change.",
+          "select": {
+            "kind": "process_check",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "metric",
+                "eq",
+                "$metric"
+              ],
+              [
+                "above_limit",
+                "eq",
+                true
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 120,
+            "relative_to": "anchor"
+          },
+          "covers": [
+            "high_scrap",
+            "low_throughput"
+          ]
+        }
+      ],
+      "next_check": "Compare actual {metric} after the change with the approved recipe for this product."
+    },
+    {
+      "id": "storage_exposure",
+      "label": "Lot {lot} may have been affected by conditions in zone {zone}",
+      "symptoms": [
+        "high_scrap",
+        "low_throughput",
+        "unplanned_stop"
+      ],
+      "anchor": {
+        "kind": "material_use",
+        "where": [
+          [
+            "line",
+            "eq",
+            "$incident.line"
+          ],
+          [
+            "product",
+            "eq",
+            "$incident.product"
+          ]
+        ],
+        "from_min": -2880,
+        "to_min": -1
+      },
+      "bind": {
+        "lot": "lot"
+      },
+      "rules": [
+        {
+          "id": "stored_here",
+          "model": "environment_materials",
+          "weight": 1,
+          "description": "Warehouse records link this material lot to the storage zone.",
+          "select": {
+            "kind": "storage_assignment",
+            "where": [
+              [
+                "id",
+                "eq",
+                "$storage.id"
+              ]
+            ],
+            "from_min": -2880,
+            "to_min": 0,
+            "relative_to": "anchor"
+          }
+        },
+        {
+          "id": "zone_humidity",
+          "model": "environment_materials",
+          "weight": 1.3,
+          "description": "Warehouse humidity exceeded the threshold between storage assignment and line use.",
+          "select": {
+            "kind": "ambient",
+            "where": [
+              [
+                "zone",
+                "eq",
+                "$zone"
+              ],
+              [
+                "metric",
+                "eq",
+                "humidity"
+              ],
+              [
+                "value",
+                "gt",
+                65
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 1440,
+            "relative_to": "storage",
+            "before_anchor": true
+          }
+        },
+        {
+          "id": "wet_lot_check",
+          "model": "environment_materials",
+          "weight": 2.8,
+          "description": "A lab sample indicates excessive material moisture.",
+          "select": {
+            "kind": "lab_test",
+            "where": [
+              [
+                "lot",
+                "eq",
+                "$lot"
+              ],
+              [
+                "metric",
+                "eq",
+                "moisture"
+              ],
+              [
+                "above_limit",
+                "eq",
+                true
+              ]
+            ],
+            "from_min": 0,
+            "to_min": 2880,
+            "relative_to": "storage"
+          },
+          "covers": [
+            "high_scrap"
+          ]
+        },
+        {
+          "id": "material_use_for_link",
+          "model": "shift",
+          "weight": 1.1,
+          "description": "The production feed log shows the exposed lot used on the affected line.",
+          "select": {
+            "kind": "material_use",
+            "where": [
+              [
+                "id",
+                "eq",
+                "$anchor.id"
+              ]
+            ],
+            "from_min": -2880,
+            "to_min": -1
+          }
+        }
+      ],
+      "next_check": "Measure moisture in lot {lot} and verify its actual residence time in {zone}.",
+      "cross_links": [
+        {
+          "id": "storage_lab_join",
+          "requires": [
+            "zone_humidity",
+            "wet_lot_check",
+            "material_use_for_link"
+          ],
+          "weight": 2,
+          "description": "Warehouse exposure, lab results and the feed log support a common cause.",
+          "covers": [
+            "high_scrap"
+          ]
+        }
+      ],
+      "joins": [
+        {
+          "id": "storage",
+          "select": {
+            "kind": "storage_assignment",
+            "where": [
+              [
+                "lot",
+                "eq",
+                "$lot"
+              ]
+            ],
+            "from_min": -2880,
+            "to_min": 0,
+            "relative_to": "anchor"
+          },
+          "bind": {
+            "zone": "zone"
+          }
+        }
+      ]
+    },
+    {
+      "id": "trainee",
+      "label": "Training-related disruption on this line",
+      "symptoms": [
+        "high_scrap",
+        "low_throughput",
+        "unplanned_stop"
+      ],
+      "requires": [
+        {
+          "description": "Trainees were assigned to the affected operation at the incident time.",
+          "select": {
+            "kind": "staffing",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "covers_incident",
+                "eq",
+                true
+              ]
+            ],
+            "from_min": -540,
+            "to_min": 0
+          },
+          "assert": [
+            "trainees",
+            "gt",
+            0
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "id": "training_downtime",
+          "model": "shift",
+          "weight": 3,
+          "description": "The shift log identifies a training interruption on the affected line.",
+          "select": {
+            "kind": "training_pause",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "minutes",
+                "gte",
+                10
+              ]
+            ],
+            "from_min": -60,
+            "to_min": -1
+          },
+          "covers": [
+            "low_throughput"
+          ]
+        }
+      ],
+      "next_check": "Check whether the affected operation shows the same deviation on comparable shifts with fully trained operators."
+    },
+    {
+      "id": "overload",
+      "label": "Load accumulated during continuous operation",
+      "symptoms": [
+        "high_scrap",
+        "low_throughput",
+        "unplanned_stop"
+      ],
+      "rules": [
+        {
+          "id": "long_run",
+          "model": "equipment",
+          "weight": 1.2,
+          "description": "The machine had already been operating continuously for several hours.",
+          "select": {
+            "kind": "runtime",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "value",
+                "gte",
+                360
+              ]
+            ],
+            "from_min": -60,
+            "to_min": 0
+          }
+        },
+        {
+          "id": "load",
+          "model": "equipment",
+          "weight": 3.2,
+          "description": "The motor load exceeded its configured process limit.",
+          "select": {
+            "kind": "process_check",
+            "where": [
+              [
+                "line",
+                "eq",
+                "$incident.line"
+              ],
+              [
+                "metric",
+                "eq",
+                "motor_load"
+              ],
+              [
+                "above_limit",
+                "eq",
+                true
+              ]
+            ],
+            "from_min": -30,
+            "to_min": -1
+          },
+          "covers": [
+            "high_scrap",
+            "low_throughput",
+            "unplanned_stop"
+          ]
+        }
+      ],
+      "next_check": "Compare motor load at the same runtime across shifts and check whether a normal planned cooldown resets the pattern."
+    }
+  ],
+  "forecasts": [
+    {
+      "failure_type": "drive_failure",
+      "horizon_hours": 4,
+      "lookback_min": 120,
+      "min_samples": 3,
+      "max_staleness_min": 45,
+      "min_history": 8,
+      "alert_rate": 0.4,
+      "rise_per_hour": {
+        "vibration": 0.3,
+        "current": 0.8
+      }
+    }
+  ]
+}
