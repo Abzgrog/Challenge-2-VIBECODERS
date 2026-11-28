@@ -44,27 +44,46 @@ function message(text, error = false) {
   element.hidden = !text;
   element.textContent = text;
   element.classList.toggle("error", error);
+  element.setAttribute("role", error ? "alert" : "status");
+  if (text && error) element.scrollIntoView({block:"nearest"});
 }
 async function api(path, payload) {
-  const response = await fetch("/api/" + path, payload ? {
-    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload),
-  } : undefined);
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "The operation failed.");
+  let response;
+  try {
+    response = await fetch("/api/" + path, payload ? {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload),
+    } : undefined);
+  } catch {
+    throw new Error("Cannot reach the local workspace server. Check that it is still running.");
+  }
+  let result = null;
+  try { result = await response.json(); } catch { /* non-JSON body handled below */ }
+  if (!response.ok || !result) throw new Error(result?.error || "The operation failed (HTTP " + response.status + ").");
   return result;
 }
-async function work(button, operation, errorHandler) {
+async function work(button, operation, busyLabel) {
   if (state.busy) return;
   state.busy = true;
-  if (button) button.disabled = true;
+  const original = button?.innerHTML;
+  if (button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    if (busyLabel) button.textContent = busyLabel;
+  }
+  document.body.style.cursor = "progress";
   try {
     message("");
     await operation();
   } catch (error) {
-    errorHandler ? errorHandler(error) : message(error.message, true);
+    message(error?.message || String(error), true);
   } finally {
     state.busy = false;
-    if (button) button.disabled = false;
+    document.body.style.cursor = "";
+    if (button) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      if (busyLabel) button.innerHTML = original;
+    }
   }
 }
 function show(name, focus = true) {
@@ -91,11 +110,25 @@ function invalidate() {
   renderDiagnosis(null);
   renderForecast(null);
 }
+function setConfirmReady(ready) {
+  // Highlight Confirm while a catalog entry is selected but not yet confirmed.
+  $("confirm").disabled = !ready;
+  $("confirm").classList.toggle("primary", ready);
+  $("confirm").classList.toggle("secondary", !ready);
+}
 function resetMapping() {
   state.confirmation = "";
   $("mapping").value = "";
-  $("confirm").disabled = true;
+  setConfirmReady(false);
   $("map-state").textContent = "";
+}
+function confirmMapping(auto = false) {
+  state.revision++;
+  state.confirmation = $("mapping").value;
+  $("map-state").textContent = (auto ? "Auto-confirmed: " : "Confirmed: ") + $("mapping").selectedOptions[0].text;
+  setConfirmReady(false);
+  state.diagnosis = null;
+  renderDiagnosis(null);
 }
 function renderIncident() {
   const incident = form("incident-form");
@@ -180,13 +213,13 @@ function renderDiagnosis(bundle) {
   }
   const {result, incident} = bundle;
   const active = result.top_causes ?? [], rejected = result.rejected ?? [];
-  $("investigation-caption").textContent = count(result.candidate_count, "cause") + " tested against the available data";
-  const missing = (cause) => !cause.coverage || !cause.evidence_score || cause.evidence_score < 0 || cause.conditions.some(c => c.status === "unknown");
+  $("investigation-caption").textContent = count(result.candidate_count ?? active.length + rejected.length, "cause") + " tested against the available data";
+  const missing = (cause) => !cause.coverage || !cause.evidence_score || cause.evidence_score < 0 || (cause.conditions ?? []).some(c => c.status === "unknown");
   const columns = [[rejected, "Ruled out", "bad"], [active.filter(missing),"Insufficient data","warning"],
     [active.filter(cause => !missing(cause)), "Candidates","good"]];
   const starting = result.starting_hypothesis;
   const startCondition = starting?.candidates?.[0]?.conditions?.find(item => item.status === "refuted");
-  const start = starting ? '<div class="strip"><strong>'+html(labels[starting.id] || human(starting.id))+
+  const start = starting ? '<div class="strip"><strong>'+html(hypothesisLabel(starting.id))+
     '</strong>'+pill(starting.status === "refuted" ? "Ruled out" : human(starting.status), starting.status === "refuted" ? "bad" : "neutral")+
     (startCondition ? "<p>"+html(startCondition.evidence ? observed(startCondition.evidence) : startCondition.condition)+"</p>" : "")+"</div>" : "";
   const lead = active[0];
@@ -194,7 +227,7 @@ function renderDiagnosis(bundle) {
   const lot = cross?.events?.find(event => event.kind === "material_use");
   $("investigation-body").innerHTML = start + '<div class="board">'+columns.map(([causes,title,tone])=>'<section><div class="column-head"><h2>'
     +pill(title,tone)+'</h2><strong>'+causes.length+'</strong></div>'+causes.map(cause=>{
-      const condition = cause.conditions.find(item=>item.status === "refuted" || item.status === "unknown");
+      const condition = (cause.conditions ?? []).find(item=>item.status === "refuted" || item.status === "unknown");
       const summary = condition?.condition || (missing(cause) ? "Current evidence does not cover the declared symptoms." : "Explains " + percent(cause.coverage) + " of symptom weight.");
       const detail = cause.evidence?.slice(0,5).map(item=>html(item.description)).join("<br>");
       return '<article class="cause"><strong>'+html(cause.label)+"</strong><p>"+html(summary)+"</p>"+
@@ -206,6 +239,10 @@ function renderDiagnosis(bundle) {
     chart(incident,lot)+"</div></section>";
   renderVerdict(bundle, 0);
 }
+function hypothesisLabel(id) {
+  const [base, ...rest] = String(id ?? "").split(":");
+  return (labels[base] || human(base)) + (rest.length ? " · " + rest.join(":") : "");
+}
 function observed(event) {
   const fields = event.fields || {};
   if (event.kind === "staffing" && fields.trainees != null) return count(fields.trainees,"trainee");
@@ -216,18 +253,18 @@ function observed(event) {
 }
 function renderVerdict(bundle, selected) {
   const {result, incident} = bundle;
-  const top = result.top_causes.slice(0,4), cause = top[selected], lead = top[0], key = result.key_evidence;
-  const change = lead?.evidence?.flatMap(item=>item.events).find(item=>item.kind === "material_use");
+  const top = (result.top_causes ?? []).slice(0,4), cause = top[selected], lead = top[0], key = result.key_evidence;
+  const change = lead?.evidence?.flatMap(item=>item.events ?? []).find(item=>item.kind === "material_use");
   const supported = result.status === "supported";
   const starting = result.starting_hypothesis?.candidates ?? [];
   const residual = result.unexplained_residual || [];
   const why = result.provisional_reasons || [];
   const facts = (cause?.evidence ?? []).map(item=>{
-    const decisive = selected === 0 && item.events.some(event=>event.id === key?.removed_event_id);
-    return [item.description,item.events,decisive ? "Key evidence" : item.contribution < 0 ? "Conflicts" : "Supports",
+    const decisive = selected === 0 && (item.events ?? []).some(event=>event.id === key?.removed_event_id);
+    return [item.description,item.events ?? [],decisive ? "Key evidence" : item.contribution < 0 ? "Conflicts" : "Supports",
       decisive || item.contribution >= 0 ? "good" : "bad"];
   });
-  for (const item of starting.flatMap(item=>item.conditions).filter(item=>item.status==="refuted"))
+  for (const item of starting.flatMap(item=>item.conditions ?? []).filter(item=>item.status==="refuted"))
     facts.push([item.condition,item.evidence ? [item.evidence] : [],"Rules out guess","bad"]);
   const ranks = top.map((item,index)=>'<li><button type="button" data-rank="'+index+'" aria-pressed="'+(selected===index)+'"><span>'
     +html(item.label)+'</span><strong>'+percent(item.rating_share)+'</strong></button></li>').join("");
@@ -255,10 +292,10 @@ function renderForecast(result) {
     $("forecast-body").innerHTML = empty("Run a forecast to see historical failure frequency and sensor trends.");
     return;
   }
-  $("forecast-body").innerHTML = '<div class="forecasts">'+result.forecasts.map(item=>{
+  $("forecast-body").innerHTML = '<div class="forecasts">'+(result.forecasts ?? []).map(item=>{
     const good = item.status === "no_elevated_risk_detected";
-    const chartRow = (name, rate) => '<div class="distribution"><span>'+name+"</span>"+
-      (rate == null ? "<span>Unavailable</span>" : '<progress aria-label="'+name+'" max="1" value="'+Number(rate)+'"></progress>')+
+    const chartRow = (name, rate) => '<div class="distribution"><span>'+html(name)+"</span>"+
+      (rate == null || !Number.isFinite(Number(rate)) ? "<span>Unavailable</span>" : '<progress aria-label="'+html(name)+'" max="1" value="'+Number(rate)+'"></progress>')+
       "<strong>"+percent(rate)+"</strong></div>";
     const rows = Object.entries(item.sensor_trends || {}).map(([name,sensor])=>"<tr><td>"+html(name)+"</td><td>"+html(sensor.slope_per_hour)+
       "</td><td>"+html(sensor.rise_threshold)+"</td><td>"+pill(sensor.rising ? "Rising" : "Stable",sensor.rising ? "warning" : "neutral")+"</td></tr>").join("");
@@ -336,20 +373,33 @@ async function loadDemo() {
   $("mapping").innerHTML = '<option value="">Choose from catalog</option>'+state.templates
     .map(id=>'<option value="'+html(id)+'">'+html(labels[id] || human(id))+"</option>").join("");
   $("guess").value = demo.incident.starting_hypothesis === "trainee" ? "I think new trainees made mistakes on Line 3." : "";
-  resetMapping();
   updateRows(demo.events,"Demo dataset");
+  if ($("guess").value) mapGuess(); else resetMapping();
 }
+// Maps the free-text guess to a catalog entry. Returns true when exactly one entry matches.
 function mapGuess() {
   const guess = $("guess").value.trim().toLowerCase();
   const hits = state.templates.includes(guess) ? [guess] : state.templates.filter(id=>codes[id]?.some(word=>guess.includes(word)));
   resetMapping();
   if (hits.length !== 1) {
-    $("map-state").textContent = guess ? "Choose a catalog entry to confirm the intended hypothesis." : "Describe a guess or choose a catalog entry.";
-    return;
+    $("map-state").textContent = !guess ? "Describe a guess or choose a catalog entry."
+      : hits.length ? "Several catalog entries match (" + hits.map(id=>labels[id] || human(id)).join(", ") + "). Choose one and confirm it."
+      : "No catalog entry matches this guess. Choose one and confirm it, or clear the text.";
+    return false;
   }
   $("mapping").value = hits[0];
-  $("map-state").textContent = "Suggested match: " + $("mapping").selectedOptions[0].text;
-  $("confirm").disabled = false;
+  $("map-state").textContent = "Suggested match: " + $("mapping").selectedOptions[0].text + ". Confirm to use it.";
+  setConfirmReady(true);
+  return true;
+}
+// Before running: resolve an unconfirmed hypothesis when the intent is unambiguous.
+function resolveHypothesis() {
+  if (state.confirmation) return;
+  if ($("mapping").value) return confirmMapping(true);
+  if (!$("guess").value.trim()) return;
+  if (mapGuess()) return confirmMapping(true);
+  $("mapping").focus();
+  throw new Error("The starting hypothesis is ambiguous. Choose a catalog entry and confirm it, or clear the text to proceed without one.");
 }
 function downloadJson(data, filename) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
@@ -379,8 +429,7 @@ $("incident-form").addEventListener("submit", event=>{
   event.preventDefault();
   work($("run"), async ()=>{
     if (!state.rows.length) throw new Error("Import records in Data workspace before running an investigation.");
-    if (($("guess").value.trim() || $("mapping").value) && !state.confirmation)
-      throw new Error("Confirm the starting hypothesis, or clear it to proceed without one.");
+    resolveHypothesis();
     const incident = readIncident();
     const revision = state.revision;
     const result = await api("diagnose",{incident,events:state.rows,top:2147483647});
@@ -388,24 +437,22 @@ $("incident-form").addEventListener("submit", event=>{
     state.diagnosis = {result,incident};
     renderDiagnosis(state.diagnosis);
     show("investigation");
-  });
+  }, "Running…");
 });
 $("incident-form").elements.symptoms.addEventListener("invalid", ()=>$("incident-form").querySelector("details").open = true);
-$("guess").addEventListener("input", resetMapping);
+$("guess").addEventListener("input", ()=>{
+  if (state.confirmation) { state.revision++; state.diagnosis = null; renderDiagnosis(null); }
+  resetMapping();
+});
 $("interpret").addEventListener("click", mapGuess);
 $("mapping").addEventListener("change", ()=>{
+  const changed = Boolean(state.confirmation);
   state.confirmation = "";
-  $("confirm").disabled = !$("mapping").value;
+  setConfirmReady(Boolean($("mapping").value));
   $("map-state").textContent = $("mapping").value ? "Confirm this catalog entry to use it." : "";
+  if (changed) { state.revision++; state.diagnosis = null; renderDiagnosis(null); }
 });
-$("confirm").addEventListener("click", ()=>{
-  state.revision++;
-  state.confirmation = $("mapping").value;
-  $("map-state").textContent = "Confirmed: "+$("mapping").selectedOptions[0].text;
-  $("confirm").disabled = true;
-  state.diagnosis = null;
-  renderDiagnosis(null);
-});
+$("confirm").addEventListener("click", ()=>{ if ($("mapping").value) confirmMapping(); });
 $("export").addEventListener("click", ()=>{
   if (state.diagnosis) downloadJson(state.diagnosis.result,"dr-house-verdict.json");
 });
@@ -415,16 +462,16 @@ $("export-forecast").addEventListener("click", ()=>{
 $("forecast-form").addEventListener("input", ()=>{state.revision++;state.forecast=null;renderForecast(null);});
 $("forecast-form").addEventListener("submit", event=>{
   event.preventDefault();
-  work(event.submitter,async ()=>{
+  work(event.submitter || $("forecast-form").querySelector("[type=submit]"),async ()=>{
     if (!state.rows.length) throw new Error("Import records in Data workspace before running a forecast.");
     const revision = state.revision;
     const result = await api("forecast",{request:form("forecast-form"),events:state.rows});
     if (revision !== state.revision) throw new Error("The input changed while the forecast ran. Run it again for the current data.");
     state.forecast = result;
     renderForecast(state.forecast);
-  });
+  }, "Running…");
 });
-$("demo").addEventListener("click",()=>work($("demo"),async ()=>{await loadDemo();message("Demo records restored.");}));
+$("demo").addEventListener("click",()=>work($("demo"),async ()=>{await loadDemo();message("Demo records restored.");},"Loading…"));
 $("csv").addEventListener("change",event=>{
   const inputs = [...event.target.files];
   event.target.value = "";
@@ -459,10 +506,15 @@ $("event-form").addEventListener("submit",event=>{
   $("event-error").textContent = validation;
   $("event-error").hidden = !validation;
   if (validation) return;
+  // Drop blank optional fields so edited rows keep the same shape as imported ones.
+  for (const key of Object.keys(record)) if (record[key].trim() === "" && !["id","at","kind","source"].includes(key)) delete record[key];
   if (state.editing < 0) state.rows.push(record); else state.rows[state.editing] = record;
   $("event-dialog").close();
   updateRows(state.rows,"Edited dataset");
   message("Record saved. Rerun the analysis to see the impact.");
 });
 invalidate();
-work(null,loadDemo);
+work(null,async ()=>{
+  try { await loadDemo(); }
+  catch (error) { $("dataset").textContent = "No data loaded"; throw error; }
+});
