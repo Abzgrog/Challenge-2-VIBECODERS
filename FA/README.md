@@ -2,6 +2,16 @@
 
 Python 3.10+ prototype for explaining manufacturing incidents and estimating equipment failure risk from historical observations. The backend includes a command-line interface, a local HTTP API, a configurable catalog, and synthetic examples. The bundled catalog runs with the Python standard library.
 
+## Web workspace
+
+From this directory:
+
+```sh
+python local_workspace.py --port 8765
+```
+
+Open http://127.0.0.1:8765 (or http://localhost:8765). The server serves `workspace_ui/` and the analysis API on localhost only. Add `--no-browser` to skip opening a browser tab.
+
 ## Run the demos
 
 From this directory:

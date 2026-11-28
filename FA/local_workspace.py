@@ -3,8 +3,6 @@
 import argparse
 import io
 import json
-import os
-import subprocess
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -63,9 +61,10 @@ def serve():
             self.response(status, "application/json; charset=utf-8", body)
 
         def local_request(self):
-            host = f"127.0.0.1:{self.server.server_port}"
+            hosts = {f"{name}:{self.server.server_port}" for name in ("127.0.0.1", "localhost")}
+            host = self.headers.get("Host")
             origin = self.headers.get("Origin")
-            if self.headers.get("Host") == host and origin in (None, f"http://{host}"):
+            if host in hosts and origin in (None, f"http://{host}"):
                 return True
             self.json(403, {"error": "Open the workspace from its local launcher."})
             return False
@@ -117,21 +116,6 @@ def serve():
     return Handler
 
 
-def open_workspace(url):
-    if os.name == "nt":
-        for root in dict.fromkeys(os.environ.get(key) for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")):
-            if not root:
-                continue
-            edge = Path(root) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
-            if edge.is_file():
-                try:
-                    subprocess.Popen([str(edge), f"--app={url}"], cwd=ROOT)
-                    return
-                except OSError:
-                    continue
-    webbrowser.open(url)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-browser", action="store_true")
@@ -139,9 +123,9 @@ def main():
     args = parser.parse_args()
     with ThreadingHTTPServer(("127.0.0.1", args.port), serve()) as server:
         url = f"http://127.0.0.1:{server.server_port}"
-        print(f"Dr. House: {url}  (close this console to stop)", flush=True)
+        print(f"Dr. House: {url}  (Ctrl+C to stop)", flush=True)
         if not args.no_browser:
-            threading.Thread(target=open_workspace, args=(url,), daemon=True).start()
+            threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
         try:
             server.serve_forever()
         except KeyboardInterrupt:
